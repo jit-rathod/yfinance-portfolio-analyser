@@ -40,27 +40,36 @@ def fetch_data(tickers_dict, benchmark, period="1y"):
     Returns a single DataFrame where each column is one asset.
     """
     print("\n📥 Downloading market data...")
-    
+
     all_tickers = list(tickers_dict.values()) + [benchmark]
-    
-    # Download all at once (multi-threaded internally)
+
+    # threads=False avoids the "database is locked" error
     raw = yf.download(all_tickers, period=period,
-                      interval="1d", auto_adjust=True)
-    
-    # Keep only the "Close" price column
+                      interval="1d", auto_adjust=True, threads=False)
     prices = raw["Close"]
-    
-    # Rename columns from ticker to company name
+
+    # Retry any ticker that came back empty
+    for t in all_tickers:
+        if t not in prices.columns or prices[t].dropna().empty:
+            print(f"   ⚠️ Retrying {t}...")
+            single = yf.download(t, period=period, interval="1d",
+                                 auto_adjust=True, threads=False)["Close"]
+            if isinstance(single, pd.DataFrame):
+                single = single.iloc[:, 0]
+            prices[t] = single
+
     rename_map = {v: k for k, v in tickers_dict.items()}
     rename_map[benchmark] = "S&P 500"
     prices = prices.rename(columns=rename_map)
-    
-    # Drop any rows with all NaN (market holidays)
     prices = prices.dropna(how="all")
-    
+
+    # Stop early if something is still missing
+    empty = [c for c in prices.columns if prices[c].dropna().empty]
+    if empty:
+        raise SystemExit(f"❌ No data for: {empty}. Re-run the script.")
+
     print(f"   ✅ Downloaded {len(prices)} trading days of data")
     print(f"   📅 Date range: {prices.index[0].date()} to {prices.index[-1].date()}")
-    
     return prices
 
 
